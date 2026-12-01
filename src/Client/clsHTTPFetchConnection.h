@@ -21,8 +21,10 @@ public:
 
     // Creates the connection on |reactor|'s thread and starts it. |done| is always called (also on immediate failure).
     // Must be called from the thread of |reactor|.
+    // |connectAddress| (when not empty) is the IP to connect to; the URL host is still used for Host, SNI and the
+    // certificate check.
     static void launch(NetReactor *reactor, const HTTPUrl &url, const HTTPFetchRequest &request,
-                       std::shared_ptr<HTTPFetchShared> shared, Done done);
+                       const std::string &connectAddress, std::shared_ptr<HTTPFetchShared> shared, Done done);
 
 protected:
     void onConnected() override;
@@ -30,7 +32,7 @@ protected:
     void onClose() override;
 
 private:
-    HTTPFetchConnection(const HTTPUrl &url, const HTTPFetchRequest &request, std::shared_ptr<HTTPFetchShared> shared, Done done);
+    HTTPFetchConnection(const HTTPUrl &url, const HTTPFetchRequest &request, const std::string &connectAddress, std::shared_ptr<HTTPFetchShared> shared, Done done);
     bool begin(NetReactor *reactor, std::string &error);
     std::string buildRequest() const;
     bool parseHead(const std::string &head);
@@ -45,6 +47,7 @@ private:
 
     HTTPUrl m_url;
     HTTPFetchRequest m_requestCopy;
+    std::string m_connectAddress;
     std::shared_ptr<HTTPFetchShared> m_shared;
     Done m_done;
     HTTPFetchResponse m_response;

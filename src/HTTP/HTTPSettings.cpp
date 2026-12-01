@@ -54,6 +54,7 @@ bool HTTPSettings::load(const std::string &path)
     sslKeyPath = ini.getString(kSsl, "SSLKeyPath", sslKeyPath);
     sslPort = static_cast<uint16_t>(ini.getLong(kSsl, "SSLPort", sslPort));
     selfSignedTls = ini.getBool(kSsl, "SelfSigned", selfSignedTls);
+    tlsBypass = ini.getBool(kSsl, "TLSBypass", tlsBypass);
 
     if (!loaded) {
         if (save(file))
@@ -98,6 +99,7 @@ bool HTTPSettings::save(const std::string &path) const
     ini.setString(kSsl, "SSLKeyPath", sslKeyPath);
     ini.setLong(kSsl, "SSLPort", sslPort);
     ini.setBool(kSsl, "SelfSigned", selfSignedTls);
+    ini.setBool(kSsl, "TLSBypass", tlsBypass);
     return ini.save(file);
 }
 

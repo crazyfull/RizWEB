@@ -70,7 +70,7 @@ NetSocket *WEBMaster::acceptTls(void *master)
 {
     WEBMaster *self = static_cast<WEBMaster *>(master);
     std::unique_ptr<HTTPClient> client(new HTTPClient(*self, true));
-    if (!self->m_tls || !client->enableTLS(self->m_tls.get()))
+    if (!self->m_tls || !client->enableTLS(self->m_tls.get(), self->m_settings.tlsBypass))
         return nullptr;                    // refuse the connection
     return client.release();
 }
@@ -80,6 +80,10 @@ bool WEBMaster::createTlsContext()
     bool hasFiles = !m_settings.sslCertPath.empty() && !m_settings.sslKeyPath.empty();
     if (!hasFiles && !m_settings.selfSignedTls)
         return false;
+#if !defined(RIZWEB_HAS_TLS_BYPASS)
+    if (m_settings.tlsBypass)
+        RIZLOG_WARN("TLSBypass is set but the BoringSSL in use has no record-version support: the flag has no effect");
+#endif
     if (!NetTlsContext::isSupported()) {
         RIZLOG_WARN("TLS requested but this build has no BoringSSL support (configure with -DRIZWEB_ENABLE_TLS=ON)");
         return false;

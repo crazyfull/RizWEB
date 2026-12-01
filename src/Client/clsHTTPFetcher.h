@@ -1,6 +1,7 @@
 #ifndef CLSHTTPFETCHER_H
 #define CLSHTTPFETCHER_H
 #include "../clsNetBackend.h"
+#include "clsHTTPDnsSettings.h"
 #include "clsHTTPFetchTypes.h"
 #include <functional>
 #include <memory>
@@ -9,6 +10,7 @@
 namespace rizweb {
 
 struct HTTPFetchShared;
+class HTTPResolver;
 
 // HTTP/HTTPS client built on the same network library as the server (netRector on Linux, netRectorClient
 // elsewhere) with BoringSSL for https. Two ways to call it:
@@ -26,6 +28,11 @@ struct HTTPFetchShared;
 //
 // Every request uses its own connection ("Connection: close"); redirects are followed (see HTTPFetchRequest).
 // https verifies the certificate and host name against the system roots (setCaFile() for a private CA).
+//
+// Names are resolved by ordinary DNS first (on helper threads, never on a reactor thread). When that fails, or
+// answers only with an address inside HTTPDnsSettings::ignoredRanges (default 10.0.0.0/8, the usual sign of a
+// poisoned answer), the name is looked up through DNS over HTTPS (default: dns.google) and the request connects
+// to that address. The DoH requests always use TLS bypass mode. Everything is changeable with setDnsSettings().
 class HTTPFetcher
 {
 public:
@@ -47,16 +54,24 @@ public:
     void setCaFile(const std::string &pemFile);          // before the first https request
     void setUserAgent(const std::string &userAgent);
 
+    // Resolver behaviour (mode, DoH servers, ignored ranges, ...). Applies to requests started afterwards.
+    void setDnsSettings(HTTPDnsSettings settings);
+    HTTPDnsSettings dnsSettings() const;
+
     struct Job;                             // implementation detail
 
 private:
     struct PrivateHost;
 
     void runOn(NetHost &host, std::shared_ptr<Job> job);
+    void init();
     NetHost &privateHost();
+
+    void rawAsync(HTTPFetchRequest request, Callback done);     // no name resolution step (the DoH requests)
 
     NetHost *m_host;                        // may be null
     std::shared_ptr<HTTPFetchShared> m_shared;
+    std::shared_ptr<HTTPResolver> m_resolver;
     std::unique_ptr<PrivateHost> m_private;
 };
 

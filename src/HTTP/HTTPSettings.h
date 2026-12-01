@@ -28,6 +28,7 @@ public:
     std::string listenIp = "0.0.0.0";
     std::string sslCertPath;
     std::string sslKeyPath;
+    bool tlsBypass = false;             // TLS "bypass mode" for accepted HTTPS connections (needs a BoringSSL with record-version support)
     bool selfSignedTls = false;         // generate a throw-away certificate when no cert/key is configured
     uint16_t httpPort = 8080;           // 0 = no plain HTTP listener
     uint16_t sslPort = 443;

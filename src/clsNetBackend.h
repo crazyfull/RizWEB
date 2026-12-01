@@ -21,6 +21,13 @@
 #error "Define RIZWEB_USE_NETRECTOR (Linux) or RIZWEB_USE_NETRECTOR_CLIENT (other systems)"
 #endif
 
+// "Bypass mode" of a TLS connection changes the record-layer version on the wire. It needs a BoringSSL that has
+// SSL_set_record_protocol_version; with a stock BoringSSL the backends ignore the flag. The backend's CMake defines
+// NETRECTOR_BSSL_RECORD_VERSION when the call exists.
+#if defined(NETRECTOR_BSSL_RECORD_VERSION)
+#define RIZWEB_HAS_TLS_BYPASS 1
+#endif
+
 namespace rizweb {
 
 using NetSocket = netrector::TCPSocket;

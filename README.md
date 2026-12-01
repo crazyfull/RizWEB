@@ -29,7 +29,7 @@ The backend is chosen at configure time; the source of RizWEB is the same everyw
 | Security headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, optional `Content-Security-Policy`, optional HSTS (HTTPS only) |
 | Auth | optional login area (`SecurePath`) with random server-side sessions (HttpOnly, SameSite, Secure on HTTPS) |
 | Limits | request line / header / body size, per-route body limit, upload size, WebSocket message size, connections per IP, requests per second per IP (`429`), keep-alive timeout |
-| HTTP client | `HTTPFetcher`: blocking and async, HTTP and HTTPS (certificate + host name verified), redirects, streaming, download to file, progress, timeouts, size limit, SSRF filter |
+| HTTP client | `HTTPFetcher`: blocking and async, HTTP and HTTPS (certificate + host name verified), redirects, streaming, download to file, progress, timeouts, size limit, SSRF filter, **DNS over HTTPS failover** (dns.google by default, changeable), optional TLS bypass mode |
 | Embedding | shares the reactor of an application that already uses netRector / netRectorClient; static or shared library; `find_package(RizWEB)` |
 | Service | `rizweb -install` / `-uninstall` (systemd, Linux) |
 
@@ -98,6 +98,7 @@ target_link_libraries(myapp PRIVATE RizWEB::RizWEB)     # pulls in the backend, 
 |---|---|---|
 | `Port`, `ListenIP`, `DomainName` | 8080, 0.0.0.0 | HTTP listener (`Port=0`: none) |
 | `SSLPort`, `SSLCertPath`, `SSLKeyPath`, `SelfSigned` | | HTTPS listener (self-signed certificate can be generated) |
+| `TLSBypass` | false | TLS bypass mode for accepted HTTPS connections (see "TLS bypass mode") |
 | `LocatedRoot`, `ResourceDir`, `MimeTypesPath` | | web root and resources |
 | `IsDirectoryBrowsing` | | escaped directory listing |
 | `IsUseAuthentication`, `SecurePath`, `AuthRoot`, `SessionExpirationTime` | | login protected area |
@@ -109,7 +110,8 @@ target_link_libraries(myapp PRIVATE RizWEB::RizWEB)     # pulls in the backend, 
 | `SecurityHeaders`, `ContentSecurityPolicy`, `HstsSeconds` | | response hardening |
 | `WebSocketPath`, `WebSocketSameOriginOnly` | | default WebSocket endpoint |
 
-`rizweb -fetch https://example.com [-k]` is the built-in HTTP client on the command line.
+`rizweb -fetch https://example.com [-k] [-bypass] [-doh | -dns] [-doh-url URL]` is the built-in HTTP client on the command line
+(`-doh`: DNS over HTTPS only, `-dns`: ordinary DNS only, `-doh-url`: another DoH server).
 
 The demo server in `main.cpp` also shows both waiting styles: `GET /api/slow-worker/:id` (`offload`, a 3 s sleep standing in for a
 blocking database query) and `GET /api/slow-async/:id` (`defer`).
@@ -260,6 +262,35 @@ d.onProgress = [](uint64_t got, uint64_t total) {};
 http.fetch(d);
 ```
 
+**Name resolution and DNS over HTTPS.** The host name of every request (and of every redirect) is resolved on helper threads
+(never on a reactor thread) by ordinary DNS first. DoH is the failover: it is asked when ordinary DNS fails, or when it answers
+only with an address inside `ignoredRanges` (default `10.0.0.0/8` - the usual sign of a poisoned answer). Then the request
+connects to the DoH address; `Host`, SNI and the certificate check still use the URL host.
+
+```cpp
+HTTPDnsSettings dns = fetcher.dnsSettings();
+dns.mode = DnsMode::DoHFailover;                     // SystemOnly | DoHFailover (default) | DoHOnly
+dns.dohServers = {                                   // JSON API, tried in order; default is Google
+    DohServer { "https://dns.google/resolve",        { "8.8.8.8", "8.8.4.4" } },   // bootstrap IPs: no DNS needed to find the DoH server
+    DohServer { "https://cloudflare-dns.com/dns-query", { "1.1.1.1" } },
+};
+dns.ignoredRanges = { "10.0.0.0/8", "192.168.0.0/16" };   // CIDR, IPv4 / IPv6
+dns.cacheSeconds = 60;                               // 0 = off
+fetcher.setDnsSettings(dns);
+
+HTTPFetchRequest pinned;  pinned.url = "https://example.com/"; pinned.connectAddress = "93.184.216.34";   // skip resolution entirely
+```
+
+The DoH request itself is an HTTPS request to the server's IP with the certificate checked against the DoH host name, and it
+**always** has TLS bypass mode on. If a name resolves to several addresses they are tried in order when a connect fails. An
+answer in an ignored range is dropped; when nothing usable is left the request fails with "cannot resolve ..." (`SystemOnly`
+reports the ignored address, `DoHFailover` / `DoHOnly` the DoH error).
+
+**TLS bypass mode.** `HTTPFetchRequest::tlsBypass` (default `false`) and the server setting `TLSBypass` (default `false`) are
+passed to the TLS layer of netRector / netRectorClient (`enableTLS(context, bypass, ...)`), which changes the record-layer
+version on the wire. That needs a BoringSSL that has `SSL_set_record_protocol_version`; with the stock BoringSSL the flag is
+accepted and **has no effect** (a warning is logged once). `RIZWEB_HAS_TLS_BYPASS` is defined when it can work.
+
 Redirects are followed (default 5; `https -> http` never, credentials are dropped when the host changes). Pass your reactor
 (`HTTPFetcher fetcher(server)`, the `netrector::Server` / `EventLoop` of the previous section) to run async calls on it.
 
@@ -284,6 +315,11 @@ instead of building a second copy.
   streams). RizWEB raises its soft limit to the hard limit at start-up; 10,000 simultaneous large downloads need ~20,000.
 * **File cache**: changes are picked up after `FileCacheSeconds` (default 1 s); content is cached only for files up to 64 KB.
 * **Not implemented**: HTTP/2 and HTTP/3, reverse proxy / FastCGI, virtual hosts, client certificates, `multipart/byteranges` (a single Range is supported).
+* **DoH**: only the JSON API (`application/dns-json`) is supported, not the binary RFC 8484 format; answers are cached for
+  `cacheSeconds` regardless of their TTL; an `http://` DoH URL works but is for tests and trusted networks only. When ordinary DNS
+  returns a *wrong public* address that does not answer, the next address is tried but DoH is not asked (only a failed or
+  ignored-range answer triggers DoH). Not tested against the real `dns.google` (the development sandbox blocks 8.8.8.8): the logic
+  is tested with a local DoH server. TLS bypass mode needs a patched BoringSSL (see above).
 * **HTTP client**: one connection per request (`Connection: close`, no pooling or HTTP/2); no cookie jar; the SSRF filter
   works on the netRector backend only and fails closed (the request is refused) on netRectorClient; on Windows / macOS give a CA
   bundle with `setCaFile` if the default roots are not found (not tested there).
@@ -295,9 +331,9 @@ instead of building a second copy.
 ## Tests and benchmarks
 
 ```sh
-cmake --build build && ctest --test-dir build --output-on-failure     # 43 tests: parser, chunked, router, limiter, WebSocket,
+cmake --build build && ctest --test-dir build --output-on-failure     # 56 tests: parser, chunked, router, limiter, WebSocket,
                                                                        # multipart / upload (split reads, chunked, progress),
-                                                                       # validator, escaping, HTTP client (blocking, async, redirects, TLS)
+                                                                       # validator, escaping, HTTP client (blocking, async, redirects, TLS, DNS / DoH failover)
 python3 tools/bench.py 127.0.0.1 8080 /ip 32 5                        # dependency-free load generator
 tools/benchVsNginx.sh build/rizweb                                    # needs wrk + nginx
 ```

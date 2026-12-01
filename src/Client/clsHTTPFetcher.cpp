@@ -1,9 +1,12 @@
 #include "clsHTTPFetcher.h"
 #include "../Utils/clsStringUtils.h"
 #include "clsHTTPFetchConnection.h"
+#include "clsHTTPResolver.h"
 #include <future>
+#include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace rizweb {
 
@@ -27,6 +30,9 @@ struct HTTPFetcher::Job
     Callback done;
     int redirects = 0;
     std::shared_ptr<HTTPFetchShared> shared;     // keeps TLS contexts alive for as long as the job runs
+    std::shared_ptr<HTTPResolver> resolver;      // null: connect by name without the resolver step
+    std::vector<std::string> addresses;          // resolved addresses of the current URL, tried in order
+    size_t nextAddress = 0;
 };
 
 struct HTTPFetcher::PrivateHost
@@ -45,11 +51,35 @@ struct HTTPFetcher::PrivateHost
     }
 };
 
-HTTPFetcher::HTTPFetcher() : m_host(nullptr), m_shared(std::make_shared<HTTPFetchShared>()), m_private(new PrivateHost) {}
+HTTPFetcher::HTTPFetcher() : m_host(nullptr), m_shared(std::make_shared<HTTPFetchShared>()), m_private(new PrivateHost)
+{
+    init();
+}
 
-HTTPFetcher::HTTPFetcher(NetHost &host) : m_host(&host), m_shared(std::make_shared<HTTPFetchShared>()), m_private(new PrivateHost) {}
+HTTPFetcher::HTTPFetcher(NetHost &host) : m_host(&host), m_shared(std::make_shared<HTTPFetchShared>()), m_private(new PrivateHost)
+{
+    init();
+}
 
-HTTPFetcher::~HTTPFetcher() = default;
+void HTTPFetcher::init()
+{
+    m_resolver = std::make_shared<HTTPResolver>([this](HTTPFetchRequest request, Callback done) { rawAsync(std::move(request), std::move(done)); });
+}
+
+HTTPFetcher::~HTTPFetcher()
+{
+    m_resolver->stop();                 // queued lookups finish with an error, their requests then complete
+}
+
+void HTTPFetcher::setDnsSettings(HTTPDnsSettings settings)
+{
+    m_resolver->setSettings(std::move(settings));
+}
+
+HTTPDnsSettings HTTPFetcher::dnsSettings() const
+{
+    return m_resolver->settings();
+}
 
 void HTTPFetcher::setCaFile(const std::string &pemFile)
 {
@@ -88,6 +118,17 @@ void HTTPFetcher::fetchAsync(HTTPFetchRequest request, Callback done)
     job->request = std::move(request);
     job->done = std::move(done);
     job->shared = m_shared;
+    job->resolver = m_resolver;
+    runOn(host, job);
+}
+
+void HTTPFetcher::rawAsync(HTTPFetchRequest request, Callback done)
+{
+    NetHost &host = m_host ? *m_host : privateHost();
+    auto job = std::make_shared<Job>();
+    job->request = std::move(request);
+    job->done = std::move(done);
+    job->shared = m_shared;                     // no resolver: these requests carry their address
     runOn(host, job);
 }
 
@@ -103,6 +144,7 @@ HTTPFetchResponse HTTPFetcher::fetch(HTTPFetchRequest request)
     auto job = std::make_shared<Job>();
     job->request = std::move(request);
     job->shared = m_shared;
+    job->resolver = m_resolver;
     job->done = [promise](HTTPFetchResponse &response) { promise->set_value(std::move(response)); };
     runOn(privateHost(), job);
     return future.get();
@@ -150,6 +192,11 @@ static bool isRedirect(int status)
 static void attemptDone(NetHost &host, std::shared_ptr<HTTPFetcher::Job> job, HTTPFetchResponse &&response)
 {
     response.redirects = job->redirects;
+    if (response.connectFailed && job->nextAddress + 1 < job->addresses.size()) {      // another address of the same name
+        ++job->nextAddress;
+        reactorOf(host)->post([&host, job]() { attempt(host, job); });
+        return;
+    }
     const std::string *location = response.header("location");
     if (response.completed() && isRedirect(response.status) && location && job->request.followRedirects) {
         HTTPUrl next;
@@ -178,6 +225,9 @@ static void attemptDone(NetHost &host, std::shared_ptr<HTTPFetcher::Job> job, HT
             }
             request.headers = std::move(kept);
             request.url = next.toString();
+            request.connectAddress.clear();               // a pinned address belongs to the first URL only
+            job->addresses.clear();
+            job->nextAddress = 0;
             job->url = next;
             job->redirects++;
             reactorOf(host)->post([&host, job]() { attempt(host, job); });
@@ -189,11 +239,57 @@ static void attemptDone(NetHost &host, std::shared_ptr<HTTPFetcher::Job> job, HT
     t_inCallback = false;
 }
 
+static void finishWithError(std::shared_ptr<HTTPFetcher::Job> job, const std::string &message)
+{
+    HTTPFetchResponse response;
+    response.error = message;
+    response.finalUrl = job->url.toString();
+    response.redirects = job->redirects;
+    t_inCallback = true;
+    job->done(response);
+    t_inCallback = false;
+}
+
+static bool isIpLiteral(const std::string &host)
+{
+    IpRange range;
+    return host.find('/') == std::string::npos && IpRange::parse(host, range);
+}
+
+static void launchConnection(NetHost &host, std::shared_ptr<HTTPFetcher::Job> job, const std::string &address)
+{
+    HTTPFetchConnection::launch(reactorOf(host), job->url, job->request, address, job->shared, [&host, job](HTTPFetchResponse &&response) {
+        attemptDone(host, job, std::move(response));
+    });
+}
+
 // Runs on a reactor thread.
 static void attempt(NetHost &host, std::shared_ptr<HTTPFetcher::Job> job)
 {
-    HTTPFetchConnection::launch(reactorOf(host), job->url, job->request, job->shared, [&host, job](HTTPFetchResponse &&response) {
-        attemptDone(host, job, std::move(response));
+    if (!job->request.connectAddress.empty()) {
+        launchConnection(host, job, job->request.connectAddress);
+        return;
+    }
+    if (!job->addresses.empty()) {                         // resolved earlier: next address after a failed connect
+        launchConnection(host, job, job->addresses[job->nextAddress]);
+        return;
+    }
+    if (!job->resolver || isIpLiteral(job->url.host)) {
+        launchConnection(host, job, std::string());
+        return;
+    }
+    // Name resolution (ordinary DNS, DoH failover) runs on helper threads; the reactor thread is not blocked.
+    job->resolver->resolve(job->url.host, [&host, job](HTTPResolver::Result &&result) {
+        auto shared = std::make_shared<HTTPResolver::Result>(std::move(result));
+        reactorOf(host)->post([&host, job, shared]() {
+            if (shared->addresses.empty()) {
+                finishWithError(job, "cannot resolve " + job->url.host + ": " + shared->error);
+                return;
+            }
+            job->addresses = shared->addresses;
+            job->nextAddress = 0;
+            launchConnection(host, job, job->addresses[0]);
+        });
     });
 }
 

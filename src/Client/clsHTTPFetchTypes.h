@@ -23,6 +23,8 @@ struct HTTPFetchRequest
     bool followRedirects = true;              // 301/302/303/307/308; https -> http is never followed
     int maxRedirects = 5;
     bool verifyTLS = true;                    // false accepts any certificate (testing only)
+    bool tlsBypass = false;                   // https only: passed to the TLS layer as "bypass mode" (see README: effective only with a BoringSSL that has record-version support)
+    std::string connectAddress;               // connect to this IP instead of resolving the host (Host header, SNI and certificate check still use the URL host)
     bool blockPrivateNetworks = false;        // refuse loopback / private / link-local addresses (SSRF protection for user supplied URLs; netRector backend only, the request fails on netRectorClient)
 
     // Streaming: when set, the body is passed on in pieces instead of being stored in the response.
@@ -50,6 +52,7 @@ struct HTTPFetchResponse
     std::string error;                        // "" when a response was received completely
     std::string finalUrl;                     // URL of the last request (after redirects)
     int redirects = 0;
+    bool connectFailed = false;               // no connection could be established (the next address may be tried)
 
     bool completed() const { return error.empty() && status > 0; }
     bool ok() const { return completed() && status >= 200 && status < 300; }

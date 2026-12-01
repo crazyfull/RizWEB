@@ -3,6 +3,15 @@
 The version is defined only in `src/clsVersion.h` (CMake, the release workflow and the server banner read it from there).
 MAJOR = incompatible API change, MINOR = new feature, PATCH = fix only.
 
+## 2.4.0
+- HTTP client name resolution: ordinary DNS first, DNS over HTTPS (default `dns.google`, changeable) as the failover when DNS
+  fails or answers only with an address in `ignoredRanges` (default `10.0.0.0/8`); modes `SystemOnly` / `DoHFailover` / `DoHOnly`,
+  answer cache, next address tried after a failed connect (`HTTPDnsSettings`, `HTTPFetcher::setDnsSettings`).
+- TLS bypass flag: `HTTPFetchRequest::tlsBypass` (default off) and the `TLSBypass` setting for accepted HTTPS connections
+  (default off); DoH requests always use it. Effective only with a BoringSSL that has record-version support.
+- `HTTPFetchRequest::connectAddress` (connect to a given IP, Host / SNI / certificate keep the URL host), `HTTPFetchResponse::connectFailed`.
+- `rizweb -fetch` flags `-doh`, `-dns`, `-doh-url`, `-bypass`. 13 new tests (56 in total).
+
 ## 2.3.0 (continues the 2.2.0 numbering of master)
 - Async responses: `res.defer()` / `AsyncResponse`; an unanswered deferral ends with `504` after `AsyncTimeout`.
 - Worker pool for blocking handlers: `web.offload()`, `WorkerReply`, `WorkerThreads` / `WorkerQueue` (`503` when full).

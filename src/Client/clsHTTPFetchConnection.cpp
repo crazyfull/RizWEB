@@ -1,4 +1,6 @@
 #include "clsHTTPFetchConnection.h"
+#include "../Utils/clsRizLog.h"
+#include <atomic>
 #include "../Utils/clsStringUtils.h"
 #include "../clsVersion.h"
 #include <cstring>
@@ -79,17 +81,18 @@ static bool publicAddressOnly(void *, const struct sockaddr *address, socklen_t)
 
 // ---------------------------------------------------------------------------------------------
 
-HTTPFetchConnection::HTTPFetchConnection(const HTTPUrl &url, const HTTPFetchRequest &request, std::shared_ptr<HTTPFetchShared> shared, Done done)
-    : m_url(url), m_requestCopy(request), m_shared(std::move(shared)), m_done(std::move(done))
+HTTPFetchConnection::HTTPFetchConnection(const HTTPUrl &url, const HTTPFetchRequest &request, const std::string &connectAddress,
+                                         std::shared_ptr<HTTPFetchShared> shared, Done done)
+    : m_url(url), m_requestCopy(request), m_connectAddress(connectAddress), m_shared(std::move(shared)), m_done(std::move(done))
 {
     m_isHead = StringUtils::equalsIgnoreCase(request.method, "HEAD");
     m_response.finalUrl = url.toString();
 }
 
 void HTTPFetchConnection::launch(NetReactor *reactor, const HTTPUrl &url, const HTTPFetchRequest &request,
-                                 std::shared_ptr<HTTPFetchShared> shared, Done done)
+                                 const std::string &connectAddress, std::shared_ptr<HTTPFetchShared> shared, Done done)
 {
-    HTTPFetchConnection *connection = new HTTPFetchConnection(url, request, std::move(shared), std::move(done));
+    HTTPFetchConnection *connection = new HTTPFetchConnection(url, request, connectAddress, std::move(shared), std::move(done));
     std::string error;
     if (!connection->begin(reactor, error)) {
         connection->fail(error, false);   // the object still belongs to us: connectTo() returned false
@@ -119,7 +122,12 @@ bool HTTPFetchConnection::begin(NetReactor *reactor, std::string &error)
                 error = "cannot create the TLS client context";
             return false;
         }
-        if (!enableTLS(context, false, m_url.host.c_str())) {
+#if !defined(RIZWEB_HAS_TLS_BYPASS)
+        static std::atomic<bool> warned { false };
+        if (m_requestCopy.tlsBypass && !warned.exchange(true))
+            RIZLOG_WARN("tlsBypass was requested but the BoringSSL in use has no record-version support: the flag has no effect");
+#endif
+        if (!enableTLS(context, m_requestCopy.tlsBypass, m_url.host.c_str())) {
             error = "cannot enable TLS";
             return false;
         }
@@ -133,7 +141,7 @@ bool HTTPFetchConnection::begin(NetReactor *reactor, std::string &error)
 #endif
     }
     setIdleTimeout(m_requestCopy.timeoutSeconds ? m_requestCopy.timeoutSeconds : 30);
-    if (!connectTo(m_url.host.c_str(), m_url.port)) {
+    if (!connectTo(m_connectAddress.empty() ? m_url.host.c_str() : m_connectAddress.c_str(), m_url.port)) {
         error = "cannot start the connection";
         return false;
     }
@@ -370,6 +378,7 @@ void HTTPFetchConnection::onClose()
     }
     switch (closeReason()) {
     case ConnectFailed:
+        m_response.connectFailed = true;
         fail("cannot connect to " + m_url.host + ":" + std::to_string(m_url.port) + (m_url.https ? " (TCP connect failed, or the TLS handshake / certificate verification failed)" : ""));
         break;
     case ClosedByTimeout: fail(m_stage == Stage::Head && m_response.status == 0 ? "timeout" : "timeout while receiving the response"); break;

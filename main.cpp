@@ -2,7 +2,8 @@
 //   rizweb                 run with settings.ini (created next to the executable on first start)
 //   rizweb -install        install + start a systemd service (Linux, root)
 //   rizweb -uninstall      stop + remove the systemd service
-//   rizweb -fetch URL      HTTP(S) client: print the status line, headers and body of URL (-k: do not verify TLS)
+//   rizweb -fetch URL      HTTP(S) client: print the status line, headers and body of URL (-k: do not verify TLS,
+//                          -bypass: TLS bypass mode, -doh: DNS over HTTPS only, -dns: ordinary DNS only, -doh-url: DoH server)
 #include "Client/clsHTTPFetcher.h"
 #include "clsWEBMaster.h"
 #include "LinuxService/clsLinuxService.h"
@@ -33,7 +34,25 @@ int main(int argc, char **argv)
             HTTPFetcher fetcher;
             HTTPFetchRequest request;
             request.url = argv[2];
-            request.verifyTLS = !(argc > 3 && !strcmp(argv[3], "-k"));
+            for (int i = 3; i < argc; ++i) {
+                if (!strcmp(argv[i], "-k"))
+                    request.verifyTLS = false;
+                else if (!strcmp(argv[i], "-bypass"))
+                    request.tlsBypass = true;
+                else if (!strcmp(argv[i], "-doh")) {            // DNS over HTTPS only (default: DNS first, DoH as failover)
+                    HTTPDnsSettings dns = fetcher.dnsSettings();
+                    dns.mode = DnsMode::DoHOnly;
+                    fetcher.setDnsSettings(dns);
+                } else if (!strcmp(argv[i], "-dns")) {          // ordinary DNS only
+                    HTTPDnsSettings dns = fetcher.dnsSettings();
+                    dns.mode = DnsMode::SystemOnly;
+                    fetcher.setDnsSettings(dns);
+                } else if (!strcmp(argv[i], "-doh-url") && i + 1 < argc) {   // another DoH server (JSON API)
+                    HTTPDnsSettings dns = fetcher.dnsSettings();
+                    dns.dohServers = { DohServer { argv[++i], {} } };
+                    fetcher.setDnsSettings(dns);
+                }
+            }
             HTTPFetchResponse response = fetcher.fetch(request);
             if (!response.completed()) {
                 fprintf(stderr, "error: %s\n", response.error.c_str());
@@ -45,7 +64,7 @@ int main(int argc, char **argv)
             printf("\n%s\n", response.body.c_str());
             return response.ok() ? 0 : 2;
         }
-        printf("usage: %s [-install | -uninstall | -fetch URL [-k]]\n", argv[0]);
+        printf("usage: %s [-install | -uninstall | -fetch URL [-k] [-bypass] [-doh | -dns] [-doh-url URL]]\n", argv[0]);
         return strcmp(argv[1], "-h") == 0 ? 0 : 1;
     }
 

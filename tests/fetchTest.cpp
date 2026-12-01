@@ -291,4 +291,21 @@ TEST(clientHttps)
     CHECK(!r.completed());
     CHECK(r.error.find("certificate verification") != std::string::npos);
 }
+
+TEST(tlsBypassIsOffByDefaultAndCanBeSetPerRequest)
+{
+    HTTPFetchRequest defaults;
+    CHECK(!defaults.tlsBypass);
+    WEBMaster server;
+    CHECK(!server.settings().tlsBypass);              // accepted HTTPS connections: off unless configured
+
+    HTTPFetcher fetcher;
+    HTTPFetchRequest request;
+    request.url = "https://127.0.0.1:" + std::to_string(kHttpsPort) + "/hello";
+    request.verifyTLS = false;
+    request.tlsBypass = true;                         // reaches the TLS layer (a no-op without a record-version capable BoringSSL)
+    HTTPFetchResponse r = fetcher.fetch(request);
+    CHECK(r.ok());
+    CHECK_EQ(r.body, std::string("hello client"));
+}
 #endif

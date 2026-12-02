@@ -282,7 +282,7 @@ bool systemLookup(const std::string &host, std::vector<std::string> &addresses, 
 {
     addrinfo hints;
     std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;  //only ipv4 , AF_INET, AF_UNSPEC
     hints.ai_socktype = SOCK_STREAM;
     addrinfo *list = nullptr;
     int code = getaddrinfo(host.c_str(), nullptr, &hints, &list);

@@ -535,8 +535,12 @@ HTTPResolver::Result HTTPResolver::State::lookup(const std::string &host)
             std::vector<std::string> found;
             std::string error;
             bool ok = dohQuery(config, server, host, 1, found, error);
+
+            /* ignore ipv6 ip addresses
             if (ok && found.empty())
                 ok = dohQuery(config, server, host, 28, found, error);
+            */
+
             if (ok && !found.empty()) {
                 result.addresses = found;
                 result.usedDoH = true;

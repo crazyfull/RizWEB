@@ -518,10 +518,19 @@ HTTPResolver::Result HTTPResolver::State::lookup(const std::string &host)
         std::string error;
         bool ok = config.systemResolver ? config.systemResolver(host, found, error) : systemLookup(host, found, error);
         std::vector<std::string> kept = ok ? usable(found, ignored) : std::vector<std::string>();
-        if (!kept.empty()) {
+        // One ignored address (e.g. 10.x next to a fake IPv6) means the whole
+        // answer comes from a filtering resolver: distrust all of it.
+        if (ok && !found.empty() && kept.size() == found.size()) {
             result.addresses = kept;
         } else {
-            reason = ok ? "DNS answered only with an ignored address (" + found.front() + ")" : error;
+            if (ok && kept.size() != found.size()) {
+                for (const std::string &address : found)
+                    if (usable(std::vector<std::string>(1, address), ignored).empty()) {
+                        reason = "DNS answer contained an ignored address (" + address + ")";
+                        break;
+                    }
+            } else
+                reason = ok ? "DNS answer was empty" : error;
             if (config.mode == DnsMode::SystemOnly) {
                 result.error = reason;
                 return result;

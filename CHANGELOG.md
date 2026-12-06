@@ -3,6 +3,11 @@
 The version is defined only in `src/clsVersion.h` (CMake, the release workflow and the server banner read it from there).
 MAJOR = incompatible API change, MINOR = new feature, PATCH = fix only.
 
+## 2.4.2
+- New example `examples/GoogleDrive/` (not part of the library; `-DRIZWEB_BUILD_EXAMPLES=ON`): `GoogleDriveUploader` uploads a file
+  to Google Drive with a service account (RS256 JWT signed with BoringSSL, resumable upload in 8 MiB pieces) using only `HTTPFetcher`,
+  so DoH and `tlsBypass` apply to it. Untested against the real Drive API (sandbox has no access to Google).
+
 ## 2.4.1
 - Fix: DoH failover was skipped when a poisoned DNS answer mixed an ignored address with a fake one (e.g. `10.10.34.36` plus
   a made-up IPv6). Now any ignored address in the answer makes the whole answer suspect and DoH is asked instead.

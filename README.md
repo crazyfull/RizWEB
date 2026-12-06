@@ -416,3 +416,10 @@ src/LinuxService/       systemd service helper
 cmake/                  RizWEBConfig.cmake.in (find_package support)
 tests/  tools/          unit / integration tests, benchmark scripts
 ```
+
+## Example: upload to Google Drive
+
+`examples/GoogleDrive/` shows how an application can upload files to Drive on top of RizWEB without the library knowing about Drive:
+`GoogleDriveUploader` (service account key, RS256 JWT via BoringSSL, resumable upload in 8 MiB pieces) and `driveUpload KEY.json FILE [FOLDER_ID] [-bypass]`.
+Build with `-DRIZWEB_BUILD_EXAMPLES=ON`. Share the target folder with the service account's e-mail. It is blocking: call it from `web.offload()` or your own thread.
+Only the key parsing / signing path was run here; the calls to the real Google endpoints were not tested (the development sandbox cannot reach Google).

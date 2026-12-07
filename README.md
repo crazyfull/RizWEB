@@ -264,7 +264,7 @@ http.fetch(d);
 
 **Name resolution and DNS over HTTPS.** The host name of every request (and of every redirect) is resolved on helper threads
 (never on a reactor thread) by ordinary DNS first. DoH is the failover: it is asked when ordinary DNS fails, or when it answers
-only with an address inside `ignoredRanges` (default `10.0.0.0/8` - the usual sign of a poisoned answer). Then the request
+with **any** address inside `ignoredRanges` (default `10.0.0.0/8` - the usual sign of a poisoned answer, often with a fake IPv6 next to it, so the whole answer is distrusted). Then the request
 connects to the DoH address; `Host`, SNI and the certificate check still use the URL host.
 
 ```cpp
@@ -283,7 +283,7 @@ HTTPFetchRequest pinned;  pinned.url = "https://example.com/"; pinned.connectAdd
 
 The DoH request itself is an HTTPS request to the server's IP with the certificate checked against the DoH host name, and it
 **always** has TLS bypass mode on. If a name resolves to several addresses they are tried in order when a connect fails. An
-answer in an ignored range is dropped; when nothing usable is left the request fails with "cannot resolve ..." (`SystemOnly`
+answer that contains an ignored address is dropped as a whole; when nothing usable is left the request fails with "cannot resolve ..." (`SystemOnly`
 reports the ignored address, `DoHFailover` / `DoHOnly` the DoH error).
 
 **TLS bypass mode.** `HTTPFetchRequest::tlsBypass` (default `false`) and the server setting `TLSBypass` (default `false`) are
@@ -416,3 +416,10 @@ src/LinuxService/       systemd service helper
 cmake/                  RizWEBConfig.cmake.in (find_package support)
 tests/  tools/          unit / integration tests, benchmark scripts
 ```
+
+## Example: upload to Google Drive
+
+`examples/GoogleDrive/` shows how an application can upload files to Drive on top of RizWEB without the library knowing about Drive:
+`GoogleDriveUploader` (service account key, RS256 JWT via BoringSSL, resumable upload in 8 MiB pieces) and `driveUpload KEY.json FILE [FOLDER_ID] [-bypass]`.
+Build with `-DRIZWEB_BUILD_EXAMPLES=ON`. Share the target folder with the service account's e-mail. It is blocking: call it from `web.offload()` or your own thread.
+Only the key parsing / signing path was run here; the calls to the real Google endpoints were not tested (the development sandbox cannot reach Google).

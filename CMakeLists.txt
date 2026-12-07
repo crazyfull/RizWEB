@@ -149,6 +149,16 @@ if(RIZWEB_BUILD_APP)
 endif()
 
 # ---------------------------------------------------------------------------
+# Examples (not part of the library): Google Drive upload with a service account
+# ---------------------------------------------------------------------------
+option(RIZWEB_BUILD_EXAMPLES "Build the examples/ programs (need TLS)" OFF)
+if(RIZWEB_BUILD_EXAMPLES AND RIZWEB_ENABLE_TLS)
+    add_executable(driveUpload examples/GoogleDrive/driveUpload.cpp examples/GoogleDrive/clsGoogleDriveUploader.cpp)
+    target_include_directories(driveUpload PRIVATE examples/GoogleDrive)
+    target_link_libraries(driveUpload PRIVATE RizWEB)
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests (ctest)
 # ---------------------------------------------------------------------------
 if(RIZWEB_BUILD_TESTS)

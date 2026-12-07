@@ -166,13 +166,28 @@ TEST(dohIsTheFailoverWhenOrdinaryDnsFails)
     CHECK(s.dohHits > before);
 }
 
-TEST(ignoredAddressesAreDroppedButTheRestIsUsed)
+TEST(anIgnoredAddressMakesTheWholeDnsAnswerSuspect)
+{
+    // Real case: a poisoned resolver answers with 10.10.34.36 AND a made-up IPv6 address next to it. The IPv6 one is
+    // outside 10.0.0.0/8 but just as fake, so one ignored address means "do not trust this answer": ask DoH.
+    DnsServers &s = servers();
+    Fetcher f(DnsMode::DoHFailover, [](const std::string &, std::vector<std::string> &out, std::string &) {
+        out = { "10.10.34.36", "2001:4188:2:600:10:10:34:36" };
+        return true;
+    });
+    int before = s.dohHits;
+    HTTPFetchResponse r = f.get("www.youtube.test");
+    CHECK(r.ok());
+    CHECK(s.dohHits > before);
+}
+
+TEST(aCleanDnsAnswerWithSeveralAddressesIsUsedAsIs)
 {
     DnsServers &s = servers();
-    Fetcher f(DnsMode::DoHFailover, [](const std::string &, std::vector<std::string> &out, std::string &) { out = { "10.1.1.1", "127.0.0.1" }; return true; });
+    Fetcher f(DnsMode::DoHFailover, [](const std::string &, std::vector<std::string> &out, std::string &) { out = { "::1", "127.0.0.1" }; return true; });
     int before = s.dohHits;
-    CHECK(f.get("mixed.test").ok());
-    CHECK_EQ(s.dohHits.load(), before);               // a usable address was left: no DoH needed
+    CHECK(f.get("clean.test").ok());
+    CHECK_EQ(s.dohHits.load(), before);
 }
 
 TEST(dohOnlyNeverAsksOrdinaryDns)

@@ -3,6 +3,10 @@
 The version is defined only in `src/clsVersion.h` (CMake, the release workflow and the server banner read it from there).
 MAJOR = incompatible API change, MINOR = new feature, PATCH = fix only.
 
+## 2.5.1
+- Fix: use-after-free in the deadline queue (timeouts of deferred responses): the worker waited on a reference to the
+  earliest entry's time while another thread could cancel, and so free, that entry. Found with ThreadSanitizer.
+
 ## 2.4.2
 - New example `examples/GoogleDrive/` (not part of the library; `-DRIZWEB_BUILD_EXAMPLES=ON`): `GoogleDriveUploader` uploads a file
   to Google Drive with a service account (RS256 JWT signed with BoringSSL, resumable upload in 8 MiB pieces) using only `HTTPFetcher`,

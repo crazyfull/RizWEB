@@ -6,10 +6,13 @@
 #include "HTTP/clsHTTPWSocketParser.h"
 #include "HTTP/clsMIMETypes.h"
 #include "Utils/clsCrypto.h"
+#include "Utils/clsDeadlineQueue.h"
 #include "Utils/clsFileUtils.h"
 #include "Utils/clsIniFile.h"
 #include "Utils/clsStringUtils.h"
 #include "testFramework.h"
+#include <atomic>
+#include <thread>
 
 using namespace rizweb;
 
@@ -239,4 +242,23 @@ TEST(webSocketRejectsBadFrames)
     tooBig.webSocketParse(frame.data(), frame.size());
     CHECK(tooBig.closed);
     CHECK_EQ(tooBig.sent.back().substr(0, 4), std::string("\x88\x02\x03\xf1", 4));   // 1009
+}
+
+// the worker sleeps until the earliest entry: cancelling that very entry meanwhile must not leave it reading freed memory
+// (shows under ThreadSanitizer / AddressSanitizer)
+TEST(deadlineQueueCancelWhileWaiting)
+{
+    DeadlineQueue queue;
+    queue.start();
+    std::atomic<int> fired{0};
+    for (int i = 0; i < 20; ++i) {
+        const uint64_t id = queue.add(std::chrono::milliseconds(20), [&fired]() { fired += 1000; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));   // the worker is waiting for it now
+        queue.cancel(id);
+    }
+    queue.add(std::chrono::milliseconds(10), [&fired]() { ++fired; });
+    for (int i = 0; i < 200 && fired == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    queue.stop();
+    CHECK_EQ(fired.load(), 1);
 }

@@ -68,7 +68,10 @@ void DeadlineQueue::run()
         }
         auto first = m_entries.begin();
         if (first->first > Clock::now()) {
-            m_wake.wait_until(lock, first->first);
+            // a copy: wait_until takes it by reference and reads it again after waking up, when cancel() may
+            // already have freed the entry
+            const Clock::time_point when = first->first;
+            m_wake.wait_until(lock, when);
             continue;
         }
         std::function<void()> callback = std::move(first->second.callback);
